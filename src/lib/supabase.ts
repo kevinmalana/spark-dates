@@ -10,7 +10,12 @@ export function getSupabase(): SupabaseClient {
   if (!supabaseUrl || !supabaseAnonKey) {
     throw new Error('Supabase env vars not set: NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY')
   }
-  supabaseInstance = createClient(supabaseUrl, supabaseAnonKey)
+  supabaseInstance = createClient(supabaseUrl, supabaseAnonKey, {
+    auth: {
+      persistSession: true,
+      autoRefreshToken: true,
+    }
+  })
   return supabaseInstance
 }
 
@@ -26,3 +31,14 @@ export const supabase = new Proxy({} as SupabaseClient, {
     return value
   }
 })
+
+// Server-side Supabase client (service role for admin operations)
+export function getSupabaseAdmin(): SupabaseClient {
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY
+  if (!supabaseUrl || !serviceKey) {
+    throw new Error('Supabase admin env vars not set')
+  }
+  return createClient(supabaseUrl, serviceKey, {
+    auth: { persistSession: false }
+  })
+}

@@ -1,29 +1,36 @@
 @import "tailwindcss";
 
 :root {
-  --background: #030712;
-  --foreground: #f9fafb;
-  --accent: #f43f5e;
-  --accent-light: #fb7185;
+  --background: #ffffff;
+  --foreground: #1a1a2e;
+  --accent: #e11d48;
+  --accent-light: #f43f5e;
+  --card-bg: #f8f9fa;
+  --card-border: #e5e7eb;
 }
 
 body {
   background: var(--background);
   color: var(--foreground);
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
 }
 
-.btn-primary {
-  @apply bg-rose-500 hover:bg-rose-600 text-white font-semibold py-3 px-6 rounded-xl transition-all duration-200 active:scale-95;
+/* Gradient backgrounds */
+.gradient-hero {
+  background: linear-gradient(135deg, #fff1f2 0%, #fce7f3 50%, #f0abfc 100%);
 }
 
-.btn-secondary {
-  @apply bg-gray-800 hover:bg-gray-700 text-white font-medium py-2 px-4 rounded-lg transition-all;
+.gradient-card {
+  background: linear-gradient(135deg, #ffffff 0%, #f8f9fa 100%);
 }
 
-.input-field {
-  @apply w-full bg-gray-800 border border-gray-700 rounded-xl px-4 py-3 text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-rose-500 focus:border-transparent;
+/* Timer animation */
+@keyframes pulse-ring {
+  0% { transform: scale(0.95); opacity: 1; }
+  50% { transform: scale(1.05); opacity: 0.8; }
+  100% { transform: scale(0.95); opacity: 1; }
 }
 
-.card {
-  @apply bg-gray-900 border border-gray-800 rounded-2xl p-6;
+.timer-pulse {
+  animation: pulse-ring 2s ease-in-out infinite;
 }

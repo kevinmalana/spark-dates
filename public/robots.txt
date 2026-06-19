@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://spark-dates.vercel.app/sitemap.xml

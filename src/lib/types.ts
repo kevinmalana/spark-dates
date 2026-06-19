@@ -1,5 +1,6 @@
 export interface Event {
   id: string
+  host_user_id?: string
   host_name: string
   title: string
   venue: string
@@ -41,8 +42,8 @@ export interface Match {
   participant_a_id: string
   participant_b_id: string
   table_number: number
-  participant_a_pick?: 'yes' | 'no'
-  participant_b_pick?: 'yes' | 'no'
+  participant_a_pick?: 'yes' | 'friend' | 'no'
+  participant_b_pick?: 'yes' | 'friend' | 'no'
   is_mutual?: boolean
 }
 
@@ -51,4 +52,22 @@ export interface MutualMatch {
   participant_b_id: string
   participant_a_name: string
   participant_b_name: string
+}
+
+export interface Message {
+  id: string
+  match_id: string
+  sender_id: string
+  content: string
+  created_at: string
+}
+
+export interface ChatMatch {
+  id: string
+  event_id: string
+  participant_a_id: string
+  participant_b_id: string
+  is_mutual: boolean
+  participant_a?: { name: string; photo_url?: string }
+  participant_b?: { name: string; photo_url?: string }
 }

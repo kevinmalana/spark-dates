@@ -3,12 +3,20 @@
 import { useEffect, useState, useCallback } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
+import { generateRoundPairings, calculateMaxRounds } from "@/lib/matching";
 
 interface RoundInfo {
   id: string;
   round_number: number;
   status: string;
   started_at: string;
+}
+
+interface ParticipantInfo {
+  id: string;
+  name: string;
+  gender: string;
+  checked_in: boolean;
 }
 
 export default function HostLive() {
@@ -23,6 +31,9 @@ export default function HostLive() {
   const [totalRounds, setTotalRounds] = useState(0);
   const [ending, setEnding] = useState(false);
   const [matchCount, setMatchCount] = useState(0);
+  const [friendCount, setFriendCount] = useState(0);
+  const [participants, setParticipants] = useState<ParticipantInfo[]>([]);
+  const [icebreaker, setIcebreaker] = useState<string | null>(null);
 
   const fetchState = useCallback(async () => {
     const { data: ev } = await supabase
@@ -36,7 +47,6 @@ export default function HostLive() {
       setRoundDuration(ev.round_duration_seconds);
     }
 
-    // Get current round
     const { data: round } = await supabase
       .from("rounds")
       .select("id, round_number, status, started_at")
@@ -54,17 +64,36 @@ export default function HostLive() {
       }
     }
 
-    // Count rounds
     const { count } = await supabase
       .from("rounds")
       .select("*", { count: "exact", head: true })
       .eq("event_id", eventId);
 
     setTotalRounds(count || 0);
+
+    // Fetch participants for connection status
+    const { data: parts } = await supabase
+      .from("participants")
+      .select("id, name, gender, checked_in")
+      .eq("event_id", eventId);
+
+    if (parts) setParticipants(parts);
   }, [eventId, roundDuration]);
+
+  // Fetch icebreaker
+  const fetchIcebreaker = useCallback(async () => {
+    try {
+      const res = await fetch("/api/icebreaker");
+      const data = await res.json();
+      setIcebreaker(data.question);
+    } catch {
+      setIcebreaker(null);
+    }
+  }, []);
 
   useEffect(() => {
     fetchState();
+    fetchIcebreaker();
 
     const channel = supabase
       .channel("host-live")
@@ -76,9 +105,8 @@ export default function HostLive() {
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [eventId, fetchState]);
+  }, [eventId, fetchState, fetchIcebreaker]);
 
-  // Timer
   useEffect(() => {
     if (!currentRound || currentRound.status !== "active" || timeLeft <= 0) return;
 
@@ -95,6 +123,7 @@ export default function HostLive() {
     return () => clearInterval(interval);
   }, [currentRound, timeLeft]);
 
+  // Dynamic rotation with Round-Robin Tournament algorithm
   const endRoundAndStartNext = async () => {
     if (!currentRound) return;
 
@@ -104,7 +133,7 @@ export default function HostLive() {
       .update({ status: "completed", ended_at: new Date().toISOString() })
       .eq("id", currentRound.id);
 
-    // Compute mutual matches for this round
+    // Compute matches for this round
     const { data: matches } = await supabase
       .from("matches")
       .select("id, participant_a_pick, participant_b_pick")
@@ -112,35 +141,54 @@ export default function HostLive() {
 
     if (matches) {
       for (const m of matches) {
-        if (m.participant_a_pick === "yes" && m.participant_b_pick === "yes") {
-          await supabase.from("matches").update({ is_mutual: true }).eq("id", m.id);
-          setMatchCount((prev) => prev + 1);
-        } else if (m.participant_a_pick && m.participant_b_pick) {
-          await supabase.from("matches").update({ is_mutual: false }).eq("id", m.id);
+        const aPick = m.participant_a_pick;
+        const bPick = m.participant_b_pick;
+
+        if (aPick && bPick) {
+          // Both said "yes" = date match
+          if (aPick === "yes" && bPick === "yes") {
+            await supabase.from("matches").update({ is_mutual: true }).eq("id", m.id);
+            setMatchCount((prev) => prev + 1);
+          }
+          // Both said "friend" = friend match (still count as mutual for chat)
+          else if (aPick === "friend" && bPick === "friend") {
+            await supabase.from("matches").update({ is_mutual: true }).eq("id", m.id);
+            setFriendCount((prev) => prev + 1);
+          }
+          // One said yes, other said friend = friend match
+          else if ((aPick === "yes" && bPick === "friend") || (aPick === "friend" && bPick === "yes")) {
+            await supabase.from("matches").update({ is_mutual: true }).eq("id", m.id);
+            setFriendCount((prev) => prev + 1);
+          }
+          else {
+            await supabase.from("matches").update({ is_mutual: false }).eq("id", m.id);
+          }
         }
       }
     }
 
-    // Get all participants to determine max rounds
-    const { data: participants } = await supabase
+    // Get fresh participant list (handles people who left)
+    const { data: currentParticipants } = await supabase
       .from("participants")
-      .select("id, gender")
+      .select("id, gender, checked_in")
       .eq("event_id", eventId);
 
-    if (!participants) return;
-
-    const males = participants.filter((p) => p.gender === "male");
-    const females = participants.filter((p) => p.gender === "female");
-    const maxRounds = Math.max(males.length, females.length);
-
-    if (currentRound.round_number >= maxRounds) {
-      // End event
+    if (!currentParticipants || currentParticipants.length < 2) {
       await supabase.from("events").update({ status: "completed" }).eq("id", eventId);
       router.push(`/host/results/${eventId}`);
       return;
     }
 
-    // Start next round
+    const activeParticipants = currentParticipants.filter((p) => p.checked_in);
+    const maxRounds = calculateMaxRounds(activeParticipants.length);
+
+    if (currentRound.round_number >= maxRounds) {
+      await supabase.from("events").update({ status: "completed" }).eq("id", eventId);
+      router.push(`/host/results/${eventId}`);
+      return;
+    }
+
+    // Create next round
     const nextRoundNum = currentRound.round_number + 1;
     const { data: nextRound } = await supabase
       .from("rounds")
@@ -155,34 +203,33 @@ export default function HostLive() {
 
     if (!nextRound) return;
 
-    // Re-pair participants (rotate)
-    const malesList = males.sort(() => Math.random() - 0.5);
-    const femalesList = females.sort(() => Math.random() - 0.5);
-    const maxPairs = Math.min(malesList.length, femalesList.length);
-
-    const matchInserts = [];
-    for (let i = 0; i < maxPairs; i++) {
-      // Rotate: shift females by 1
-      const femaleIdx = (i + nextRoundNum - 1) % femalesList.length;
-      matchInserts.push({
-        round_id: nextRound.id,
-        event_id: eventId,
-        participant_a_id: malesList[i].id,
-        participant_b_id: femalesList[femaleIdx].id,
-        table_number: i + 1,
-      });
-    }
+    // Generate pairings using round-robin circle method (handles any gender mix)
+    const pairings = generateRoundPairings(activeParticipants, nextRoundNum);
+    const matchInserts = pairings.map((p) => ({
+      round_id: nextRound.id,
+      event_id: eventId,
+      participant_a_id: p.participant_a_id,
+      participant_b_id: p.participant_b_id,
+      table_number: p.table_number,
+    }));
 
     await supabase.from("matches").insert(matchInserts);
 
+    // Update participant table numbers
+    for (const p of pairings) {
+      await supabase.from("participants").update({ table_number: p.table_number }).eq("id", p.participant_a_id);
+      await supabase.from("participants").update({ table_number: p.table_number }).eq("id", p.participant_b_id);
+    }
+
     setCurrentRound(nextRound);
     setTimeLeft(roundDuration);
+    setIcebreaker(null);
+    fetchIcebreaker();
   };
 
   const endEvent = async () => {
     setEnding(true);
 
-    // End current round if active
     if (currentRound) {
       await supabase
         .from("rounds")
@@ -190,10 +237,9 @@ export default function HostLive() {
         .eq("id", currentRound.id);
     }
 
-    // Mark event completed
     await supabase.from("events").update({ status: "completed" }).eq("id", eventId);
 
-    // Compute final mutual matches
+    // Final match computation
     const { data: allMatches } = await supabase
       .from("matches")
       .select("id, participant_a_pick, participant_b_pick")
@@ -201,9 +247,16 @@ export default function HostLive() {
 
     if (allMatches) {
       for (const m of allMatches) {
-        if (m.participant_a_pick === "yes" && m.participant_b_pick === "yes") {
+        const aPick = m.participant_a_pick;
+        const bPick = m.participant_b_pick;
+        if (aPick === "yes" && bPick === "yes") {
           await supabase.from("matches").update({ is_mutual: true }).eq("id", m.id);
-        } else if (m.participant_a_pick && m.participant_b_pick) {
+        } else if (aPick === "friend" || bPick === "friend") {
+          // Friend matches are still mutual for chat access
+          if (aPick && bPick && aPick !== "no" && bPick !== "no") {
+            await supabase.from("matches").update({ is_mutual: true }).eq("id", m.id);
+          }
+        } else if (aPick && bPick) {
           await supabase.from("matches").update({ is_mutual: false }).eq("id", m.id);
         }
       }
@@ -218,46 +271,73 @@ export default function HostLive() {
     return `${m}:${s.toString().padStart(2, "0")}`;
   };
 
-  return (
-    <main className="min-h-screen flex flex-col items-center justify-center px-4">
-      <div className="w-full max-w-lg text-center">
-        <h1 className="text-2xl font-bold mb-1">{eventTitle}</h1>
-        <p className="text-gray-500 text-sm mb-8">Host View</p>
+  const onlineCount = participants.filter((p) => p.checked_in).length;
+  const offlineCount = participants.length - onlineCount;
 
-        {/* Round Info */}
-        <div className="card mb-6">
-          <div className="text-sm text-gray-500 mb-2">
+  return (
+    <main className="min-h-screen bg-gray-50 flex flex-col items-center justify-center px-4">
+      <div className="w-full max-w-lg text-center">
+        {/* Header */}
+        <div className="mb-6">
+          <h1 className="text-2xl font-bold text-gray-900">{eventTitle}</h1>
+          <p className="text-gray-400 text-sm mt-1">Host View</p>
+        </div>
+
+        {/* Connection status */}
+        {offlineCount > 0 && (
+          <div className="bg-amber-50 border border-amber-100 rounded-2xl p-3 mb-4">
+            <p className="text-amber-700 text-sm">
+              ⚠️ {offlineCount} participant{offlineCount > 1 ? "s" : ""} disconnected
+            </p>
+          </div>
+        )}
+
+        {/* Icebreaker */}
+        {icebreaker && (
+          <div className="bg-purple-50 border border-purple-100 rounded-2xl p-4 mb-4">
+            <p className="text-purple-400 text-xs font-medium mb-1">💡 Icebreaker for this round:</p>
+            <p className="text-purple-700 font-medium">{icebreaker}</p>
+          </div>
+        )}
+
+        {/* Timer Card */}
+        <div className="bg-white border border-gray-100 rounded-3xl p-6 shadow-sm mb-6">
+          <div className="inline-flex items-center px-3 py-1 rounded-full text-sm font-medium bg-blue-50 text-blue-700 border border-blue-100 mb-4">
             Round {currentRound?.round_number || "—"} of {totalRounds}
           </div>
-          <div className={`text-7xl font-bold font-mono mb-4 ${timeLeft < 30 ? "text-red-400 animate-pulse" : "text-white"}`}>
+          <div className={`text-8xl font-bold font-mono mb-4 ${timeLeft < 30 ? "text-rose-500 timer-pulse" : "text-gray-900"}`}>
             {formatTime(timeLeft)}
           </div>
-          <div className="text-gray-400">
-            {timeLeft === 0 ? "Time's up! Ask everyone to submit their picks." : "Round in progress..."}
-          </div>
+          <p className="text-gray-400">
+            {timeLeft === 0 ? "⏰ Time's up! Ask everyone to submit their picks." : "Round in progress..."}
+          </p>
         </div>
 
         {/* Stats */}
-        <div className="grid grid-cols-2 gap-4 mb-6">
-          <div className="card text-center">
-            <div className="text-2xl font-bold text-rose-400">{matchCount}</div>
-            <div className="text-gray-500 text-sm">Mutual Matches</div>
+        <div className="grid grid-cols-3 gap-3 mb-6">
+          <div className="bg-white border border-gray-100 rounded-2xl p-4 shadow-sm text-center">
+            <div className="text-2xl font-bold text-rose-500">{matchCount}</div>
+            <div className="text-gray-400 text-xs mt-1">Dates</div>
           </div>
-          <div className="card text-center">
-            <div className="text-2xl font-bold text-blue-400">{totalRounds}</div>
-            <div className="text-gray-500 text-sm">Rounds Done</div>
+          <div className="bg-white border border-gray-100 rounded-2xl p-4 shadow-sm text-center">
+            <div className="text-2xl font-bold text-blue-500">{friendCount}</div>
+            <div className="text-gray-400 text-xs mt-1">Friends</div>
+          </div>
+          <div className="bg-white border border-gray-100 rounded-2xl p-4 shadow-sm text-center">
+            <div className="text-2xl font-bold text-emerald-500">{onlineCount}</div>
+            <div className="text-gray-400 text-xs mt-1">Online</div>
           </div>
         </div>
 
         {/* Controls */}
         <div className="space-y-3">
           {timeLeft === 0 && currentRound?.status === "active" && (
-            <button onClick={endRoundAndStartNext} className="btn-primary w-full text-lg">
+            <button onClick={endRoundAndStartNext} className="bg-gradient-to-r from-rose-500 to-pink-500 hover:from-rose-600 hover:to-pink-600 text-white font-semibold py-4 rounded-2xl transition-all duration-200 active:scale-95 shadow-lg shadow-rose-200 w-full text-lg">
               Next Round →
             </button>
           )}
-          <button onClick={endEvent} disabled={ending} className="btn-secondary w-full">
-            {ending ? "Ending..." : "End Event Early"}
+          <button onClick={endEvent} disabled={ending} className="bg-white hover:bg-gray-50 text-gray-700 font-medium py-3 px-5 rounded-2xl transition-all border border-gray-200 shadow-sm w-full">
+            {ending ? "Ending..." : "End Event"}
           </button>
         </div>
       </div>

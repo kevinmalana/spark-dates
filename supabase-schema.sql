@@ -49,8 +49,8 @@ CREATE TABLE IF NOT EXISTS matches (
   participant_a_id UUID REFERENCES participants(id) ON DELETE CASCADE,
   participant_b_id UUID REFERENCES participants(id) ON DELETE CASCADE,
   table_number INTEGER NOT NULL,
-  participant_a_pick TEXT CHECK (participant_a_pick IN ('yes', 'no')),
-  participant_b_pick TEXT CHECK (participant_b_pick IN ('yes', 'no')),
+  participant_a_pick TEXT CHECK (participant_a_pick IN ('yes', 'friend', 'no')),
+  participant_b_pick TEXT CHECK (participant_b_pick IN ('yes', 'friend', 'no')),
   is_mutual BOOLEAN,
   created_at TIMESTAMPTZ DEFAULT NOW()
 );

@@ -2,13 +2,23 @@
 
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
+import Link from "next/link";
 import { supabase } from "@/lib/supabase";
 
 interface MutualMatch {
+  matchId: string;
   participant_a_id: string;
   participant_b_id: string;
   a_name: string;
   b_name: string;
+  matchType: "date" | "friend";
+}
+
+interface Analytics {
+  participants: { total: number; male: number; female: number };
+  rounds: { total: number; completed: number };
+  matching: { mutualMatches: number; friendMatches: number; matchRate: string };
+  engagement: { rate: string; averageRating: string | null };
 }
 
 export default function HostResults() {
@@ -17,8 +27,7 @@ export default function HostResults() {
 
   const [eventTitle, setEventTitle] = useState("");
   const [mutualMatches, setMutualMatches] = useState<MutualMatch[]>([]);
-  const [totalParticipants, setTotalParticipants] = useState(0);
-  const [totalRounds, setTotalRounds] = useState(0);
+  const [analytics, setAnalytics] = useState<Analytics | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -31,10 +40,10 @@ export default function HostResults() {
 
       if (ev) setEventTitle(ev.title);
 
-      // Get mutual matches
+      // Get all matches with picks
       const { data: matches } = await supabase
         .from("matches")
-        .select("participant_a_id, participant_b_id")
+        .select("id, participant_a_id, participant_b_id, participant_a_pick, participant_b_pick, is_mutual")
         .eq("event_id", eventId)
         .eq("is_mutual", true);
 
@@ -53,104 +62,197 @@ export default function HostResults() {
         const nameMap = new Map<string, string>();
         parts?.forEach((p) => nameMap.set(p.id, p.name));
 
-        const enriched = matches.map((m) => ({
-          ...m,
-          a_name: nameMap.get(m.participant_a_id) || "Unknown",
-          b_name: nameMap.get(m.participant_b_id) || "Unknown",
-        }));
+        const enriched: MutualMatch[] = matches.map((m) => {
+          // Determine match type
+          const aPick = m.participant_a_pick;
+          const bPick = m.participant_b_pick;
+          let matchType: "date" | "friend" = "friend";
+          if (aPick === "yes" && bPick === "yes") matchType = "date";
 
+          return {
+            matchId: m.id,
+            participant_a_id: m.participant_a_id,
+            participant_b_id: m.participant_b_id,
+            a_name: nameMap.get(m.participant_a_id) || "Unknown",
+            b_name: nameMap.get(m.participant_b_id) || "Unknown",
+            matchType,
+          };
+        });
+
+        // Sort: date matches first, then friend matches
+        enriched.sort((a, b) => (a.matchType === "date" ? -1 : 1));
         setMutualMatches(enriched);
       }
 
-      // Counts
-      const { count: pCount } = await supabase
-        .from("participants")
-        .select("*", { count: "exact", head: true })
-        .eq("event_id", eventId);
+      // Fetch analytics
+      try {
+        const res = await fetch(`/api/analytics?eventId=${eventId}`);
+        const data = await res.json();
+        setAnalytics(data);
+      } catch {
+        // Non-critical
+      }
 
-      const { count: rCount } = await supabase
-        .from("rounds")
-        .select("*", { count: "exact", head: true })
-        .eq("event_id", eventId);
-
-      setTotalParticipants(pCount || 0);
-      setTotalRounds(rCount || 0);
       setLoading(false);
     };
 
     fetchResults();
   }, [eventId]);
 
+  const exportCSV = () => {
+    const dateMatches = mutualMatches.filter((m) => m.matchType === "date");
+    const friendMatches = mutualMatches.filter((m) => m.matchType === "friend");
+
+    let csv = "Type,Person 1,Person 2\n";
+    dateMatches.forEach((m) => {
+      csv += `Date,${m.a_name},${m.b_name}\n`;
+    });
+    friendMatches.forEach((m) => {
+      csv += `Friend,${m.a_name},${m.b_name}\n`;
+    });
+
+    const blob = new Blob([csv], { type: "text/csv" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `sparkdates-${eventId}-matches.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   if (loading) {
     return (
-      <main className="min-h-screen flex items-center justify-center">
-        <div className="text-gray-400">Loading results...</div>
+      <main className="min-h-screen bg-gray-50 flex items-center justify-center">
+        <div className="w-12 h-12 border-4 border-rose-200 border-t-rose-500 rounded-full animate-spin"></div>
       </main>
     );
   }
 
+  const dateMatches = mutualMatches.filter((m) => m.matchType === "date");
+  const friendMatches = mutualMatches.filter((m) => m.matchType === "friend");
+
   return (
-    <main className="min-h-screen px-4 py-8 max-w-lg mx-auto">
-      <div className="text-center mb-8">
-        <div className="text-5xl mb-4">🎉</div>
-        <h1 className="text-3xl font-bold">{eventTitle}</h1>
-        <p className="text-gray-400 mt-2">Event Complete!</p>
-      </div>
-
-      {/* Stats */}
-      <div className="grid grid-cols-3 gap-4 mb-8">
-        <div className="card text-center">
-          <div className="text-2xl font-bold text-blue-400">{totalParticipants}</div>
-          <div className="text-gray-500 text-xs">Participants</div>
+    <main className="min-h-screen bg-gray-50 px-4 py-8">
+      <div className="max-w-lg mx-auto">
+        {/* Header */}
+        <div className="text-center mb-8">
+          <div className="w-20 h-20 mx-auto mb-6 bg-white rounded-3xl shadow-xl shadow-purple-200 flex items-center justify-center">
+            <span className="text-4xl">🎉</span>
+          </div>
+          <h1 className="text-3xl font-bold text-gray-900">{eventTitle}</h1>
+          <p className="text-gray-500 mt-2">Event Complete!</p>
         </div>
-        <div className="card text-center">
-          <div className="text-2xl font-bold text-purple-400">{totalRounds}</div>
-          <div className="text-gray-500 text-xs">Rounds</div>
-        </div>
-        <div className="card text-center">
-          <div className="text-2xl font-bold text-rose-400">{mutualMatches.length}</div>
-          <div className="text-gray-500 text-xs">Mutual Matches</div>
-        </div>
-      </div>
 
-      {/* Mutual Matches */}
-      <div className="card">
-        <h2 className="font-semibold text-lg mb-4">💘 Mutual Matches</h2>
-
-        {mutualMatches.length === 0 ? (
-          <p className="text-gray-500 text-center py-8">No mutual matches this time.</p>
-        ) : (
-          <div className="space-y-3">
-            {mutualMatches.map((m, i) => (
-              <div key={i} className="flex items-center justify-between bg-gray-800 rounded-lg px-4 py-3">
-                <div className="flex items-center gap-3">
-                  <span className="text-rose-400 font-bold">#{i + 1}</span>
-                  <div>
-                    <span className="font-medium">{m.a_name}</span>
-                    <span className="text-gray-500 mx-2">💘</span>
-                    <span className="font-medium">{m.b_name}</span>
-                  </div>
-                </div>
+        {/* Analytics */}
+        {analytics && (
+          <div className="bg-white border border-gray-100 rounded-3xl p-6 shadow-sm mb-6">
+            <h2 className="font-bold text-lg mb-4 text-gray-900">📊 Event Analytics</h2>
+            <div className="grid grid-cols-2 gap-4">
+              <div className="text-center">
+                <div className="text-2xl font-bold text-rose-500">{analytics.participants.total}</div>
+                <div className="text-gray-400 text-xs">Participants</div>
               </div>
-            ))}
+              <div className="text-center">
+                <div className="text-2xl font-bold text-blue-500">{analytics.rounds.completed}</div>
+                <div className="text-gray-400 text-xs">Rounds</div>
+              </div>
+              <div className="text-center">
+                <div className="text-2xl font-bold text-emerald-500">{analytics.matching.matchRate}</div>
+                <div className="text-gray-400 text-xs">Match Rate</div>
+              </div>
+              <div className="text-center">
+                <div className="text-2xl font-bold text-purple-500">
+                  {analytics.engagement.averageRating || "—"}
+                </div>
+                <div className="text-gray-400 text-xs">Avg Rating</div>
+              </div>
+            </div>
           </div>
         )}
-      </div>
 
-      {/* Actions */}
-      <div className="mt-8 space-y-3">
-        <button
-          onClick={() => {
-            const text = mutualMatches
-              .map((m, i) => `${i + 1}. ${m.a_name} 💘 ${m.b_name}`)
-              .join("\n");
-            navigator.clipboard.writeText(text);
-            alert("Matches copied to clipboard!");
-          }}
-          className="btn-secondary w-full"
-        >
-          📋 Copy Matches
-        </button>
+        {/* Date Matches */}
+        {dateMatches.length > 0 && (
+          <div className="bg-white border border-gray-100 rounded-3xl p-6 shadow-sm mb-4">
+            <h2 className="font-bold text-lg mb-4 text-gray-900">💘 Date Matches ({dateMatches.length})</h2>
+            <div className="space-y-3">
+              {dateMatches.map((m, i) => (
+                <div key={i} className="flex items-center gap-3 bg-rose-50 rounded-xl px-4 py-3">
+                  <div className="w-10 h-10 bg-white rounded-xl flex items-center justify-center shadow-sm">
+                    <span className="text-rose-500 font-bold">#{i + 1}</span>
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="font-bold text-gray-900 truncate">{m.a_name}</span>
+                      <span className="text-rose-400 flex-shrink-0">💘</span>
+                      <span className="font-bold text-gray-900 truncate">{m.b_name}</span>
+                    </div>
+                  </div>
+                  <Link
+                    href={`/chat/${m.matchId}`}
+                    className="flex-shrink-0 text-xs bg-white border border-rose-100 text-rose-500 font-medium py-1.5 px-3 rounded-xl hover:bg-rose-50 transition-all inline-block"
+                  >
+                    Chat
+                  </Link>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Friend Matches */}
+        {friendMatches.length > 0 && (
+          <div className="bg-white border border-gray-100 rounded-3xl p-6 shadow-sm mb-4">
+            <h2 className="font-bold text-lg mb-4 text-gray-900">🤝 Friend Matches ({friendMatches.length})</h2>
+            <div className="space-y-3">
+              {friendMatches.map((m, i) => (
+                <div key={i} className="flex items-center gap-3 bg-blue-50 rounded-xl px-4 py-3">
+                  <div className="w-10 h-10 bg-white rounded-xl flex items-center justify-center shadow-sm">
+                    <span className="text-blue-500 font-bold">#{i + 1}</span>
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="font-bold text-gray-900 truncate">{m.a_name}</span>
+                      <span className="text-blue-400 flex-shrink-0">🤝</span>
+                      <span className="font-bold text-gray-900 truncate">{m.b_name}</span>
+                    </div>
+                  </div>
+                  <Link
+                    href={`/chat/${m.matchId}`}
+                    className="flex-shrink-0 text-xs bg-white border border-blue-100 text-blue-500 font-medium py-1.5 px-3 rounded-xl hover:bg-blue-50 transition-all inline-block"
+                  >
+                    Chat
+                  </Link>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* No matches */}
+        {mutualMatches.length === 0 && (
+          <div className="bg-white border border-gray-100 rounded-3xl p-6 shadow-sm mb-4 text-center">
+            <div className="text-4xl mb-3">💔</div>
+            <p className="text-gray-400">No mutual matches this time.</p>
+          </div>
+        )}
+
+        {/* Actions */}
+        <div className="flex gap-3 mt-6">
+          <button onClick={exportCSV} className="flex-1 bg-white hover:bg-gray-50 text-gray-700 font-medium py-3 rounded-2xl border border-gray-200 shadow-sm transition-all">
+            📋 Export CSV
+          </button>
+          <button
+            onClick={() => {
+              const text = mutualMatches
+                .map((m, i) => `${i + 1}. ${m.a_name} ${m.matchType === "date" ? "💘" : "🤝"} ${m.b_name} (${m.matchType})`)
+                .join("\n");
+              navigator.clipboard.writeText(text);
+            }}
+            className="flex-1 bg-white hover:bg-gray-50 text-gray-700 font-medium py-3 rounded-2xl border border-gray-200 shadow-sm transition-all"
+          >
+            📋 Copy All
+          </button>
+        </div>
       </div>
     </main>
   );
