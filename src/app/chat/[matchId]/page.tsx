@@ -144,28 +144,53 @@ export default function ChatPage() {
           {messages.length === 0 ? (
             <div className="text-center py-10">
               <div className="text-4xl mb-3">👋</div>
-              <p className="text-gray-400">Say hello! You matched with {partnerName}.</p>
+              <p className="text-gray-400 mb-6">Say hello! You matched with {partnerName}.</p>
+              {/* Quick Reply Pills */}
+              <div className="flex flex-wrap gap-2 justify-center">
+                {[
+                  "Loved your vibe! ☺️",
+                  "Coffee this week? ☕",
+                  "What was your favorite round?",
+                ].map((quick) => (
+                  <button
+                    key={quick}
+                    onClick={() => {
+                      if (!participantId) return;
+                      supabase.from("messages").insert([{ match_id: matchId, sender_id: participantId, content: quick }]);
+                    }}
+                    className="bg-white border border-rose-100 hover:border-rose-300 hover:bg-rose-50 text-rose-500 text-sm font-medium px-4 py-2 rounded-full transition-all"
+                  >
+                    {quick}
+                  </button>
+                ))}
+              </div>
             </div>
           ) : (
-            messages.map((msg) => (
-              <div
-                key={msg.id}
-                className={`flex ${msg.sender_id === participantId ? "justify-end" : "justify-start"}`}
-              >
+            messages.map((msg) => {
+              const isMine = msg.sender_id === participantId;
+              return (
                 <div
-                  className={`max-w-[80%] px-4 py-2.5 rounded-2xl ${
-                    msg.sender_id === participantId
-                      ? "bg-gradient-to-r from-rose-500 to-pink-500 text-white"
-                      : "bg-white border border-gray-100 text-gray-900"
-                  }`}
+                  key={msg.id}
+                  className={`flex ${isMine ? "justify-end" : "justify-start"}`}
                 >
-                  <p className="text-sm">{msg.content}</p>
-                  <p className={`text-xs mt-1 ${msg.sender_id === participantId ? "text-rose-100" : "text-gray-400"}`}>
-                    {new Date(msg.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-                  </p>
+                  <div
+                    className={`max-w-[80%] px-4 py-2.5 rounded-2xl ${
+                      isMine
+                        ? "bg-blue-500 text-white rounded-br-md"
+                        : "bg-white border border-gray-100 text-gray-900 rounded-bl-md"
+                    }`}
+                  >
+                    {!isMine && (
+                      <p className="text-xs text-rose-400 font-semibold mb-1">{msg.sender_name}</p>
+                    )}
+                    <p className="text-sm">{msg.content}</p>
+                    <p className={`text-xs mt-1 ${isMine ? "text-blue-100" : "text-gray-400"}`}>
+                      {new Date(msg.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                    </p>
+                  </div>
                 </div>
-              </div>
-            ))
+              );
+            })
           )}
           <div ref={messagesEndRef} />
         </div>

@@ -410,75 +410,92 @@ export default function LiveEvent() {
         </div>
 
         {/* Timer */}
-        <div className={`text-7xl font-bold mb-6 font-mono ${timeLeft < 30 ? "text-rose-500 timer-pulse" : "text-gray-900"}`}>
+        <div className={`text-9xl font-bold mb-4 font-mono tracking-tighter ${timeLeft < 30 ? "text-rose-500 timer-pulse animate-pulse" : "text-gray-900"}`}>
           {formatTime(timeLeft)}
         </div>
 
         {/* Icebreaker question */}
         {icebreaker && timeLeft > 0 && (
-          <div className="bg-purple-50 border border-purple-100 rounded-2xl px-4 py-3 mb-6">
+          <div className="bg-purple-50 border border-purple-100 rounded-2xl px-4 py-3 mb-4">
             <p className="text-purple-600 text-sm font-medium">💡 {icebreaker}</p>
           </div>
         )}
 
-        {/* Partner Card */}
-        <div className="bg-white border border-gray-100 rounded-3xl p-6 shadow-sm mb-6">
-          <div className="w-16 h-16 mx-auto mb-4 bg-rose-50 rounded-2xl flex items-center justify-center">
-            <span className="text-3xl">
-              {match.partner_gender === "male" ? "♂" : match.partner_gender === "female" ? "♀" : "⚪"}
-            </span>
+        {/* Voting Phase — blocks partner info so they focus on voting */}
+        {!pickDone && timeLeft === 0 && (
+          <div className="bg-white border-2 border-rose-200 rounded-3xl p-6 shadow-lg shadow-rose-100 mb-4">
+            <p className="text-lg font-bold text-rose-500 mb-4">⚡ How was that date?</p>
+            <div className="space-y-2">
+              <button
+                onClick={() => submitPick("yes")}
+                disabled={picking}
+                className="w-full bg-gradient-to-r from-rose-500 to-pink-500 hover:from-rose-600 hover:to-pink-600 text-white font-bold py-4 rounded-2xl text-lg transition-all active:scale-95 shadow-lg shadow-rose-200 flex items-center justify-center gap-3"
+              >
+                <span className="text-2xl">💜</span>
+                <span>Date</span>
+                <span className="text-rose-200 text-sm font-normal">— See them again</span>
+              </button>
+              <button
+                onClick={() => submitPick("friend")}
+                disabled={picking}
+                className="w-full bg-blue-50 hover:bg-blue-100 text-blue-700 font-bold py-4 rounded-2xl text-lg transition-all active:scale-95 border border-blue-100 flex items-center justify-center gap-3"
+              >
+                <span className="text-2xl">🤝</span>
+                <span>Friend</span>
+                <span className="text-blue-300 text-sm font-normal">— Great vibe, not romantic</span>
+              </button>
+              <button
+                onClick={() => submitPick("no")}
+                disabled={picking}
+                className="w-full bg-gray-100 hover:bg-gray-200 text-gray-500 font-medium py-3 rounded-2xl transition-all active:scale-95 flex items-center justify-center gap-2"
+              >
+                <span>👎</span>
+                <span>Pass</span>
+              </button>
+            </div>
           </div>
-          <h2 className="text-2xl font-bold text-gray-900">{match.partner_name}</h2>
-          <p className="text-gray-500">Age {match.partner_age}</p>
-          <div className="mt-3 inline-flex items-center px-3 py-1 rounded-full text-sm font-medium bg-blue-50 text-blue-700 border border-blue-100">
-            Table {match.table_number}
-          </div>
-        </div>
+        )}
 
-        {/* Pick buttons — triple option */}
-        {pickDone ? (
-          <div className="bg-emerald-50 border border-emerald-100 rounded-3xl p-5 shadow-sm">
+        {/* Pick submitted confirmation */}
+        {pickDone && (
+          <div className="bg-emerald-50 border border-emerald-100 rounded-3xl p-5 shadow-sm mb-4">
             <p className="text-emerald-600 font-bold">✓ Pick submitted</p>
             <p className="text-emerald-400 text-sm mt-1">Waiting for round to end...</p>
           </div>
-        ) : timeLeft === 0 ? (
-          <div className="space-y-3">
-            <p className="text-gray-500 font-medium mb-2">How was that date?</p>
+        )}
 
-            {/* Date button */}
-            <button
-              onClick={() => submitPick("yes")}
-              disabled={picking}
-              className="w-full bg-gradient-to-r from-rose-500 to-pink-500 hover:from-rose-600 hover:to-pink-600 text-white font-bold py-4 rounded-2xl text-lg transition-all active:scale-95 shadow-lg shadow-rose-200 flex items-center justify-center gap-3"
-            >
-              <span className="text-2xl">💜</span>
-              <span>Date</span>
-              <span className="text-rose-200 text-sm font-normal">— I&apos;d love to see them again</span>
-            </button>
-
-            {/* Friend button */}
-            <button
-              onClick={() => submitPick("friend")}
-              disabled={picking}
-              className="w-full bg-blue-50 hover:bg-blue-100 text-blue-700 font-bold py-4 rounded-2xl text-lg transition-all active:scale-95 border border-blue-100 flex items-center justify-center gap-3"
-            >
-              <span className="text-2xl">🤝</span>
-              <span>Friend</span>
-              <span className="text-blue-300 text-sm font-normal">— great vibe, not romantic</span>
-            </button>
-
-            {/* No button */}
-            <button
-              onClick={() => submitPick("no")}
-              disabled={picking}
-              className="w-full bg-gray-100 hover:bg-gray-200 text-gray-500 font-medium py-3 rounded-2xl transition-all active:scale-95 flex items-center justify-center gap-2"
-            >
-              <span>👎</span>
-              <span>Pass</span>
-            </button>
+        {/* Early voting — subtle hint during the date */}
+        {!pickDone && timeLeft > 0 && (
+          <div className="space-y-2">
+            <p className="text-gray-300 text-xs font-medium uppercase tracking-wide">Vote after timer ends</p>
+            <div className="flex gap-2">
+              <div className="flex-1 bg-rose-50 border border-rose-100 rounded-xl px-3 py-2 text-center">
+                <span className="text-rose-300 text-xs">💜 Date</span>
+              </div>
+              <div className="flex-1 bg-blue-50 border border-blue-100 rounded-xl px-3 py-2 text-center">
+                <span className="text-blue-300 text-xs">🤝 Friend</span>
+              </div>
+              <div className="flex-1 bg-gray-100 border border-gray-200 rounded-xl px-3 py-2 text-center">
+                <span className="text-gray-300 text-xs">👎 Pass</span>
+              </div>
+            </div>
           </div>
-        ) : (
-          <p className="text-gray-400 font-medium">Get to know each other! 💬</p>
+        )}
+
+        {/* Partner Card — hidden during voting, shown during date */}
+        {timeLeft > 0 && (
+          <div className="bg-white border border-gray-100 rounded-3xl p-6 shadow-sm">
+            <div className="w-20 h-20 mx-auto mb-4 bg-gradient-to-br from-rose-100 to-pink-100 rounded-full flex items-center justify-center">
+              <span className="text-4xl font-bold text-rose-400">
+                {match.partner_name.charAt(0)}
+              </span>
+            </div>
+            <h2 className="text-3xl font-bold text-gray-900">{match.partner_name}</h2>
+            <p className="text-gray-500 mt-0.5">Age {match.partner_age}</p>
+            <div className="mt-3 inline-flex items-center px-3 py-1 rounded-full text-sm font-medium bg-blue-50 text-blue-700 border border-blue-100">
+              Table {match.table_number}
+            </div>
+          </div>
         )}
       </div>
     </main>
