@@ -28,6 +28,8 @@ export default function JoinEvent() {
   const [error, setError] = useState("");
   const [photoPreview, setPhotoPreview] = useState<string | null>(null);
   const [photoFile, setPhotoFile] = useState<File | null>(null);
+  const [participantCount, setParticipantCount] = useState(0);
+  const [maxParticipants, setMaxParticipants] = useState(40);
   const [form, setForm] = useState({ name: "", age: "", gender: "", bio: "" });
 
   useEffect(() => {
@@ -38,8 +40,33 @@ export default function JoinEvent() {
       .single()
       .then(({ data, error }) => {
         if (error || !data) setError("Event not found. Check your code and try again.");
-        else setEvent(data);
+        else {
+          setEvent(data);
+          setMaxParticipants(data.max_participants);
+          // Fetch current participant count
+          supabase
+            .from("participants")
+            .select("*", { count: "exact", head: true })
+            .eq("event_id", data.id)
+            .then(({ count }) => setParticipantCount(count || 0));
+        }
         setLoading(false);
+      });
+
+    // Subscribe to new participants for live waiting room count
+    supabase
+      .from("events")
+      .select("id")
+      .eq("join_code", code)
+      .single()
+      .then(({ data }) => {
+        if (!data) return;
+        supabase
+          .channel("join-waiting-room")
+          .on("postgres_changes", { event: "INSERT", schema: "public", table: "participants", filter: `event_id=eq.${data.id}` }, () => {
+            setParticipantCount((prev) => prev + 1);
+          })
+          .subscribe();
       });
   }, [code]);
 
@@ -137,6 +164,13 @@ export default function JoinEvent() {
           </div>
           <h1 className="text-2xl font-bold text-gray-900">{event?.title}</h1>
           <p className="text-gray-500 mt-2">{event?.venue}<br />{event?.event_date} at {event?.event_time}</p>
+          {/* Live Waiting Room Count */}
+          <div className="mt-3 inline-flex items-center gap-2 bg-white border border-rose-100 rounded-full px-4 py-2 shadow-sm">
+            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+            <span className="text-rose-500 font-semibold text-sm">
+              {participantCount} of {maxParticipants} seats filled
+            </span>
+          </div>
         </div>
 
         <Card>
@@ -160,12 +194,27 @@ export default function JoinEvent() {
 
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-2">Gender</label>
-              <select required className="w-full bg-white border border-gray-200 rounded-2xl px-4 py-3.5 text-gray-900 shadow-sm focus:outline-none focus:ring-2 focus:ring-rose-300" value={form.gender} onChange={(e) => update("gender", e.target.value)}>
-                <option value="">Select...</option>
-                <option value="male">Male</option>
-                <option value="female">Female</option>
-                <option value="non-binary">Non-binary</option>
-              </select>
+              <div className="grid grid-cols-3 gap-2">
+                {[
+                  { value: "male", label: "Male", emoji: "♂" },
+                  { value: "female", label: "Female", emoji: "♀" },
+                  { value: "non-binary", label: "Non-binary", emoji: "⚪" },
+                ].map(({ value, label, emoji }) => (
+                  <button
+                    key={value}
+                    type="button"
+                    onClick={() => update("gender", value)}
+                    className={`py-3.5 rounded-2xl text-sm font-semibold transition-all border-2 ${
+                      form.gender === value
+                        ? "bg-rose-50 border-rose-500 text-rose-600 shadow-sm shadow-rose-100"
+                        : "bg-white border-gray-200 text-gray-500 hover:border-gray-300"
+                    }`}
+                  >
+                    <span className="block text-lg mb-0.5">{emoji}</span>
+                    {label}
+                  </button>
+                ))}
+              </div>
             </div>
 
             <div>

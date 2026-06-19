@@ -34,6 +34,8 @@ export default function HostLive() {
   const [friendCount, setFriendCount] = useState(0);
   const [participants, setParticipants] = useState<ParticipantInfo[]>([]);
   const [icebreaker, setIcebreaker] = useState<string | null>(null);
+  const [votingTimeLeft, setVotingTimeLeft] = useState(0);
+  const [autoEnding, setAutoEnding] = useState(false);
 
   const fetchState = useCallback(async () => {
     const { data: ev } = await supabase
@@ -108,20 +110,45 @@ export default function HostLive() {
   }, [eventId, fetchState, fetchIcebreaker]);
 
   useEffect(() => {
-    if (!currentRound || currentRound.status !== "active" || timeLeft <= 0) return;
+    if (!currentRound || currentRound.status !== "active") return;
 
-    const interval = setInterval(() => {
-      setTimeLeft((prev) => {
-        if (prev <= 1) {
-          clearInterval(interval);
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
+    // Date timer
+    if (timeLeft > 0) {
+      const interval = setInterval(() => {
+        setTimeLeft((prev) => {
+          if (prev <= 1) {
+            clearInterval(interval);
+            // Auto-start voting phase when date timer hits 0
+            setVotingTimeLeft(30);
+            return 0;
+          }
+          return prev - 1;
+        });
+      }, 1000);
+      return () => clearInterval(interval);
+    }
 
-    return () => clearInterval(interval);
-  }, [currentRound, timeLeft]);
+    // Voting phase timer — auto-advance after 30s
+    if (votingTimeLeft > 0) {
+      const interval = setInterval(() => {
+        setVotingTimeLeft((prev) => {
+          if (prev <= 1) {
+            clearInterval(interval);
+            // Auto start next round
+            setAutoEnding(true);
+            setTimeout(() => {
+              endRoundAndStartNext();
+              setAutoEnding(false);
+              setVotingTimeLeft(0);
+            }, 500);
+            return 0;
+          }
+          return prev - 1;
+        });
+      }, 1000);
+      return () => clearInterval(interval);
+    }
+  }, [currentRound, timeLeft, votingTimeLeft]);
 
   // Dynamic rotation with Round-Robin Tournament algorithm
   const endRoundAndStartNext = async () => {
@@ -286,9 +313,16 @@ export default function HostLive() {
         {/* Connection status */}
         {offlineCount > 0 && (
           <div className="bg-amber-50 border border-amber-100 rounded-2xl p-3 mb-4">
-            <p className="text-amber-700 text-sm">
+            <p className="text-amber-700 text-sm font-medium">
               ⚠️ {offlineCount} participant{offlineCount > 1 ? "s" : ""} disconnected
             </p>
+            <div className="flex flex-wrap gap-1 mt-2">
+              {participants.filter(p => !p.checked_in).map((p) => (
+                <span key={p.id} className="text-xs bg-amber-100 text-amber-700 px-2 py-0.5 rounded-full">
+                  {p.name}
+                </span>
+              ))}
+            </div>
           </div>
         )}
 
@@ -305,12 +339,31 @@ export default function HostLive() {
           <div className="inline-flex items-center px-3 py-1 rounded-full text-sm font-medium bg-blue-50 text-blue-700 border border-blue-100 mb-4">
             Round {currentRound?.round_number || "—"} of {totalRounds}
           </div>
-          <div className={`text-8xl font-bold font-mono mb-4 ${timeLeft < 30 ? "text-rose-500 timer-pulse" : "text-gray-900"}`}>
-            {formatTime(timeLeft)}
-          </div>
-          <p className="text-gray-400">
-            {timeLeft === 0 ? "⏰ Time's up! Ask everyone to submit their picks." : "Round in progress..."}
-          </p>
+          {timeLeft > 0 ? (
+            <>
+              <div className={`text-8xl font-bold font-mono mb-4 ${timeLeft < 30 ? "text-rose-500 timer-pulse" : "text-gray-900"}`}>
+                {formatTime(timeLeft)}
+              </div>
+              <p className="text-gray-400">Round in progress...</p>
+            </>
+          ) : votingTimeLeft > 0 ? (
+            <>
+              <div className="text-7xl font-bold font-mono mb-4 text-purple-500">
+                {formatTime(votingTimeLeft)}
+              </div>
+              <p className="text-purple-400">⚡ Attendees voting — auto-advances in {formatTime(votingTimeLeft)}</p>
+            </>
+          ) : autoEnding ? (
+            <>
+              <div className="w-12 h-12 mx-auto mb-4 border-4 border-rose-200 border-t-rose-500 rounded-full animate-spin"></div>
+              <p className="text-gray-400">Calculating results...</p>
+            </>
+          ) : (
+            <>
+              <div className="text-8xl font-bold font-mono mb-4 text-gray-300">0:00</div>
+              <p className="text-gray-400">Round complete</p>
+            </>
+          )}
         </div>
 
         {/* Stats */}
@@ -331,9 +384,10 @@ export default function HostLive() {
 
         {/* Controls */}
         <div className="space-y-3">
-          {timeLeft === 0 && currentRound?.status === "active" && (
-            <button onClick={endRoundAndStartNext} className="bg-gradient-to-r from-rose-500 to-pink-500 hover:from-rose-600 hover:to-pink-600 text-white font-semibold py-4 rounded-2xl transition-all duration-200 active:scale-95 shadow-lg shadow-rose-200 w-full text-lg">
-              Next Round →
+          {/* Skip voting — only show during voting phase */}
+          {votingTimeLeft > 0 && (
+            <button onClick={() => { setVotingTimeLeft(0); setTimeout(() => endRoundAndStartNext(), 100); }} className="bg-gradient-to-r from-rose-500 to-pink-500 hover:from-rose-600 hover:to-pink-600 text-white font-semibold py-4 rounded-2xl transition-all duration-200 active:scale-95 shadow-lg shadow-rose-200 w-full text-lg">
+              Skip Voting → Next Round
             </button>
           )}
           <button onClick={endEvent} disabled={ending} className="bg-white hover:bg-gray-50 text-gray-700 font-medium py-3 px-5 rounded-2xl transition-all border border-gray-200 shadow-sm w-full">
